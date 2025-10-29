@@ -1,0 +1,151 @@
+#include <WiFi.h>
+#include <WebServer.h>
+#include <Adafruit_Sensor.h>
+#include <DHT.h>
+
+// Wi-Fi credentials
+const char* ssid = "Your_SSID";
+const char* password = "Your_PASSWORD";
+
+// DHT11 configuration
+#define DHTPIN 14
+#define DHTTYPE DHT11
+DHT dht(DHTPIN, DHTTYPE);
+
+// Pin configuration
+#define RED_LED 22
+#define GREEN_LED 23
+#define BUZZER 15
+
+// Web server on port 80
+WebServer server(80);
+
+// Variables for data
+String tempData = "";
+String humidityData = "";
+
+// Thresholds
+const float TEMP_THRESHOLD = 30.0;
+const float HUMIDITY_THRESHOLD = 70.0;
+
+// Connect to Wi-Fi
+void connectToWiFi() {
+  Serial.print("Connecting to Wi-Fi");
+  WiFi.begin(ssid, password);
+
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(1000);
+    Serial.print(".");
+  }
+
+  Serial.println("\nConnected to Wi-Fi");
+  Serial.print("IP Address: ");
+  Serial.println(WiFi.localIP());
+}
+
+// Generate HTML content
+String generateHTML(float temperature, float humidity) {
+  String html = "<!DOCTYPE html><html><head><title>ESP32 DHT11 Server</title>";
+  html += "<script src='https://cdn.jsdelivr.net/npm/chart.js'></script>";
+  html += "<meta http-equiv='refresh' content='5'>";
+  html += "<style>";
+  html += "body {font-family: Arial; text-align: center; margin: 0; padding: 20px;}";
+  html += ".gauge {width: 200px; height: 200px; margin: auto;}";
+  html += ".alert {color: red; font-weight: bold;}";
+  html += "</style></head><body>";
+  html += "<h1>ESP32 DHT11 Sensor Data</h1>";
+
+  // Display temperature and humidity
+  html += "<p>Temperature: <strong>" + String(temperature) + " &#8451;</strong></p>";
+  html += "<p>Humidity: <strong>" + String(humidity) + " %</strong></p>";
+
+  // Warning notification
+  if (temperature > TEMP_THRESHOLD || humidity > HUMIDITY_THRESHOLD) {
+    html += "<p class='alert'>Warning: Threshold exceeded!</p>";
+  }
+
+  // Gauges for temperature and humidity
+  html += "<div class='gauge'><canvas id='tempGauge'></canvas></div>";
+  html += "<div class='gauge'><canvas id='humidityGauge'></canvas></div>";
+  html += "<script>";
+  html += "const tempGaugeCtx = document.getElementById('tempGauge').getContext('2d');";
+  html += "new Chart(tempGaugeCtx, {type: 'doughnut', data: {labels: ['Temperature'], datasets: [{data: [" + String(temperature) + ", " + String(50 - temperature) + "], backgroundColor: ['red', '#ccc'], borderWidth: 1}]}, options: {cutout: '80%', plugins: {tooltip: {enabled: false}}}});";
+  html += "const humidityGaugeCtx = document.getElementById('humidityGauge').getContext('2d');";
+  html += "new Chart(humidityGaugeCtx, {type: 'doughnut', data: {labels: ['Humidity'], datasets: [{data: [" + String(humidity) + ", " + String(100 - humidity) + "], backgroundColor: ['blue', '#ccc'], borderWidth: 1}]}, options: {cutout: '80%', plugins: {tooltip: {enabled: false}}}});";
+  html += "</script>";
+
+  // Graphs for temperature and humidity
+  html += "<canvas id='tempChart' width='400' height='200'></canvas>";
+  html += "<canvas id='humidityChart' width='400' height='200'></canvas>";
+  html += "<script>";
+  html += "const tempData = [" + tempData + "];";
+  html += "const humidityData = [" + humidityData + "];";
+  html += "const labels = Array.from({length: tempData.length}, (_, i) => i + 1);";
+  html += "const tempCtx = document.getElementById('tempChart').getContext('2d');";
+  html += "const humidityCtx = document.getElementById('humidityChart').getContext('2d');";
+  html += "new Chart(tempCtx, {type: 'line', data: {labels: labels, datasets: [{label: 'Temperature (°C)', data: tempData, borderColor: 'red', fill: false}]} });";
+  html += "new Chart(humidityCtx, {type: 'line', data: {labels: labels, datasets: [{label: 'Humidity (%)', data: humidityData, borderColor: 'blue', fill: false}]} });";
+  html += "</script>";
+
+  html += "</body></html>";
+  return html;
+}
+
+// Handle root request
+void handleRoot() {
+  float temperature = dht.readTemperature();
+  float humidity = dht.readHumidity();
+
+  // Check if readings are valid
+  if (isnan(temperature) || isnan(humidity)) {
+    server.send(500, "text/plain", "Failed to read from DHT sensor!");
+    return;
+  }
+
+  // Update graph data
+  if (tempData.length() > 200) tempData = tempData.substring(tempData.indexOf(",") + 1);
+  if (humidityData.length() > 200) humidityData = humidityData.substring(humidityData.indexOf(",") + 1);
+  tempData += String(temperature) + ",";
+  humidityData += String(humidity) + ",";
+
+  // Control LEDs and buzzer
+  if (temperature > TEMP_THRESHOLD || humidity > HUMIDITY_THRESHOLD) {
+    digitalWrite(RED_LED, HIGH);
+    digitalWrite(GREEN_LED, LOW);
+    digitalWrite(BUZZER, HIGH);
+  } else {
+    digitalWrite(RED_LED, LOW);
+    digitalWrite(GREEN_LED, HIGH);
+    digitalWrite(BUZZER, LOW);
+  }
+
+  // Serve HTML page
+  String html = generateHTML(temperature, humidity);
+  server.send(200, "text/html", html);
+}
+
+void setup() {
+  // Initialize Serial Monitor
+  Serial.begin(115200);
+
+  // Initialize DHT sensor
+  dht.begin();
+
+  // Configure pins
+  pinMode(RED_LED, OUTPUT);
+  pinMode(GREEN_LED, OUTPUT);
+  pinMode(BUZZER, OUTPUT);
+
+  // Connect to Wi-Fi
+  connectToWiFi();
+
+  // Start web server
+  server.on("/", handleRoot);
+  server.begin();
+  Serial.println("Web server started");
+}
+
+void loop() {
+  // Handle client requests
+  server.handleClient();
+}
